@@ -1,73 +1,34 @@
-# React + TypeScript + Vite
+# Geo Layers
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Éditeur de cartes animées pour le navigateur, construit avec React, TypeScript et Leaflet.
 
-Currently, two official plugins are available:
+## Démarrage
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Avec Node.js 24 et npm, exécutez à la racine du dépôt les commandes suivantes.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```sh
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Ouvrez l’adresse locale affichée par Vite. Les contours des pays sont embarqués dans le projet. Les fonds cartographiques sont chargés auprès du fournisseur sélectionné et demandent un accès à Internet.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Créer une animation
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. Choisissez un pays et un modèle. Un changement de modèle régénère les plans.
+2. En mode **Edit**, déplacez un repère ou cliquez sur la carte pour déplacer le plan sélectionné. Réglez le zoom, le cadrage et la durée de pause.
+3. Déplacez le curseur de la chronologie ou utilisez **Play** pour vérifier la transition. Un nouveau plan prend la priorité sur la pause du précédent dès son heure de début.
+4. Cliquez sur **Export JSON** pour garder une copie réutilisable avec **Import JSON**. Le navigateur conserve également le dernier projet dans son stockage local quand celui-ci est disponible.
+
+Un import contient une liste `keyframes`, éventuellement vide. Chaque plan a des coordonnées `lat` et `lng` numériques. Les identifiants doivent être uniques. Un fichier invalide laisse le projet courant intact.
+
+## Vérification
+
+```sh
+npm test
+npm run lint
+npm run build
+npm run preview
 ```
+
+Après compilation, vérifiez que le fond reste visible pendant la lecture, après une pause et après le redimensionnement de la fenêtre. Exportez puis réimportez un projet vide pour vérifier qu’aucun plan de démonstration ne réapparaît.

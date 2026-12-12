@@ -14,7 +14,6 @@ type MapCanvasProps = {
   controlledView: Viewport
   country: CountryDefinition | null
   interactive: boolean
-  isPlaying: boolean
   keyframes: Keyframe[]
   onSelectKeyframe: (id: string) => void
   onUpdateKeyframe: (
@@ -36,7 +35,6 @@ export function MapCanvas({
   controlledView,
   country,
   interactive,
-  isPlaying,
   keyframes,
   onSelectKeyframe,
   onUpdateKeyframe,
@@ -48,7 +46,8 @@ export function MapCanvas({
 }: MapCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
-  const baseLayerRef = useRef<L.TileLayer | null>(null)
+  const initialViewRef = useRef(controlledView)
+  const interactiveRef = useRef(interactive)
   const countryLayerRef = useRef<L.GeoJSON | null>(null)
   const overlayLayerRef = useRef<L.LayerGroup | null>(null)
   const routeLayerRef = useRef<L.Polyline | null>(null)
@@ -79,17 +78,20 @@ export function MapCanvas({
       return
     }
 
+    // Keep the map and its tile cache alive while the camera moves.
+    const initialView = initialViewRef.current
     const map = L.map(hostRef.current, {
       attributionControl: true,
-      center: [controlledView.lat, controlledView.lng],
-      doubleClickZoom: interactive,
+      center: [initialView.lat, initialView.lng],
+      doubleClickZoom: false,
       fadeAnimation: false,
       inertia: false,
       markerZoomAnimation: false,
       preferCanvas: true,
-      scrollWheelZoom: interactive,
-      zoom: controlledView.zoom,
+      scrollWheelZoom: false,
+      zoom: initialView.zoom,
       zoomControl: true,
+      zoomSnap: 0,
       zoomAnimation: false,
     })
 
@@ -104,7 +106,7 @@ export function MapCanvas({
       weight: 3,
     }).addTo(map)
     previewLayerRef.current = L.circleMarker(
-      [controlledView.lat, controlledView.lng],
+      [initialView.lat, initialView.lng],
       {
         color: PREVIEW_COLOR,
         fillColor: PREVIEW_COLOR,
@@ -127,7 +129,7 @@ export function MapCanvas({
     }
 
     const handleClick = (event: L.LeafletMouseEvent) => {
-      if (!interactive || selectedKeyframeIdRef.current == null) {
+      if (!interactiveRef.current || selectedKeyframeIdRef.current == null) {
         return
       }
 
@@ -140,15 +142,17 @@ export function MapCanvas({
     map.on('moveend', handleMoveEnd)
     map.on('click', handleClick)
 
-    window.setTimeout(() => map.invalidateSize(), 0)
+    const observer = new ResizeObserver(() => map.invalidateSize())
+    observer.observe(hostRef.current)
 
     return () => {
+      observer.disconnect()
       map.off('moveend', handleMoveEnd)
       map.off('click', handleClick)
       map.remove()
       mapRef.current = null
     }
-  }, [controlledView.lat, controlledView.lng, controlledView.zoom, interactive])
+  }, [])
 
   useEffect(() => {
     const map = mapRef.current
@@ -157,8 +161,7 @@ export function MapCanvas({
       return
     }
 
-    baseLayerRef.current?.remove()
-    baseLayerRef.current = L.tileLayer(basemap.tileUrl, {
+    const layer = L.tileLayer(basemap.tileUrl, {
       attribution: basemap.attribution,
       keepBuffer: 8,
       maxZoom: basemap.maxZoom,
@@ -166,7 +169,11 @@ export function MapCanvas({
       updateWhenIdle: false,
       updateWhenZooming: false,
     }).addTo(map)
-    baseLayerRef.current.bringToBack()
+    layer.bringToBack()
+
+    return () => {
+      layer.remove()
+    }
   }, [basemap])
 
   useEffect(() => {
@@ -186,19 +193,9 @@ export function MapCanvas({
       return
     }
 
+    interactiveRef.current = interactive
     toggleInteractivity(map, interactive)
-    window.setTimeout(() => map.invalidateSize(), 0)
   }, [interactive])
-
-  useEffect(() => {
-    const map = mapRef.current
-
-    if (map == null) {
-      return
-    }
-
-    window.setTimeout(() => map.invalidateSize(), 0)
-  }, [isPlaying])
 
   useEffect(() => {
     const map = mapRef.current
@@ -217,14 +214,10 @@ export function MapCanvas({
       map.setView([controlledView.lat, controlledView.lng], controlledView.zoom, {
         animate: false,
       })
-
-      if (isPlaying) {
-        baseLayerRef.current?.redraw()
-      }
     }
 
     previewLayerRef.current?.setLatLng([controlledView.lat, controlledView.lng])
-  }, [controlledView, isPlaying])
+  }, [controlledView])
 
   useEffect(() => {
     countryLayerRef.current?.remove()
@@ -234,26 +227,9 @@ export function MapCanvas({
       return
     }
 
-    countryLayerRef.current = L.geoJSON(country.feature, {
-      style: () => ({
-        color: outlineStyle.color,
-        dashArray: outlineStyle.dashArray,
-        fillColor: outlineStyle.color,
-        fillOpacity: outlineStyle.fillOpacity,
-        opacity: outlineStyle.opacity,
-        weight: outlineStyle.weight,
-      }),
-    }).addTo(mapRef.current)
-
+    countryLayerRef.current = L.geoJSON(country.feature).addTo(mapRef.current)
     countryLayerRef.current.bringToBack()
-  }, [
-    country,
-    outlineStyle.color,
-    outlineStyle.dashArray,
-    outlineStyle.fillOpacity,
-    outlineStyle.opacity,
-    outlineStyle.weight,
-  ])
+  }, [country])
 
   useEffect(() => {
     countryLayerRef.current?.setStyle({
@@ -264,7 +240,7 @@ export function MapCanvas({
       opacity: outlineStyle.opacity,
       weight: outlineStyle.weight,
     })
-  }, [outlineStyle])
+  }, [country, outlineStyle])
 
   useEffect(() => {
     const overlayLayer = overlayLayerRef.current
@@ -281,7 +257,9 @@ export function MapCanvas({
       const marker = L.marker([keyframe.lat, keyframe.lng], {
         draggable: interactive,
         icon: createKeyframeIcon(index, isActive),
-        keyboard: false,
+        keyboard: interactive,
+        interactive,
+        title: keyframe.title,
         zIndexOffset: isActive ? 1000 : 0,
       })
 
@@ -303,16 +281,13 @@ export function MapCanvas({
       })
 
       if (showLabels) {
-        marker.bindTooltip(
-          `${String(index + 1).padStart(2, '0')} ${keyframe.title} - ${formatTime(
-            keyframe.time,
-          )}`,
-          {
-            direction: 'top',
-            offset: [0, -12],
-            opacity: 0.95,
-          },
-        )
+        const label = document.createElement('span')
+        label.textContent = `${String(index + 1).padStart(2, '0')} ${keyframe.title} - ${formatTime(keyframe.time)}`
+        marker.bindTooltip(label, {
+          direction: 'top',
+          offset: [0, -12],
+          opacity: 0.95,
+        })
       }
 
       marker.addTo(overlayLayer)
@@ -344,6 +319,8 @@ function createKeyframeIcon(index: number, isActive: boolean): L.DivIcon {
 function toggleInteractivity(map: L.Map, interactive: boolean) {
   const method = interactive ? 'enable' : 'disable'
 
+  const zoomControl = map.zoomControl.getContainer()
+  if (zoomControl) zoomControl.inert = !interactive
   map.dragging[method]()
   map.touchZoom[method]()
   map.doubleClickZoom[method]()

@@ -13,7 +13,6 @@ import {
   formatTime,
   getCameraStateAtTime,
   getProjectDuration,
-  getViewAtTime,
   sortKeyframes,
   toViewport,
 } from './lib/animation'
@@ -92,6 +91,7 @@ function App() {
   const [previewTime, setPreviewTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [activeMenu, setActiveMenu] = useState<MenuItem | null>(null)
+  const [saveFailed, setSaveFailed] = useState(false)
   const [menuStatus, setMenuStatus] = useState<string | null>(null)
   const [importMessage, setImportMessage] = useState<string | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
@@ -150,16 +150,6 @@ function App() {
       project.showOutline,
     ],
   )
-  const animatedView = useMemo(
-    () =>
-      getViewAtTime(
-        sortedKeyframes,
-        clampedPreviewTime,
-        project.easing,
-        FALLBACK_VIEW,
-      ),
-    [clampedPreviewTime, project.easing, sortedKeyframes],
-  )
   const cameraState = useMemo(
     () =>
       getCameraStateAtTime(
@@ -170,7 +160,7 @@ function App() {
       ),
     [clampedPreviewTime, project.easing, sortedKeyframes],
   )
-  const controlledView = sortedKeyframes.length > 0 ? animatedView : currentView
+  const controlledView = sortedKeyframes.length > 0 ? cameraState : currentView
   const playbackActive = isPlaying && duration > 0
   const cameraTransformStyle = useMemo<CSSProperties>(
     () => ({
@@ -239,8 +229,21 @@ function App() {
   }, [activeMenu])
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project))
+    const save = () => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project))
+        setSaveFailed(false)
+      } catch {
+        setSaveFailed(true)
+      }
+    }
+
+    // Batch slider changes and flush the last change when leaving the page.
+    const timer = window.setTimeout(save, 150)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pagehide', save)
     }
   }, [project])
 
@@ -1152,7 +1155,6 @@ function App() {
                   controlledView={controlledView}
                   country={selectedCountry}
                   interactive={viewMode === 'edit' && !playbackActive}
-                  isPlaying={playbackActive}
                   keyframes={sortedKeyframes}
                   onSelectKeyframe={handleKeyframeSelect}
                   onUpdateKeyframe={handleMapKeyframeUpdate}
@@ -1632,7 +1634,11 @@ function App() {
             </div>
           ))}
         </div>
-        <span className="menu-status">{menuStatus ?? project.title}</span>
+        <span className="menu-status" role="status">
+          {saveFailed
+            ? 'Sauvegarde locale indisponible. Exportez votre projet en JSON.'
+            : menuStatus ?? project.title}
+        </span>
       </div>
 
       <header className="app-toolbar">
@@ -1727,10 +1733,19 @@ function sanitizeProject(input: unknown): Project {
   const fallback = createDefaultProject()
 
   if (input == null || typeof input !== 'object') {
-    return fallback
+    throw new TypeError('Projet invalide')
   }
 
   const candidate = input as Partial<Record<keyof Project, unknown>>
+  if (!Array.isArray(candidate.keyframes)) {
+    throw new TypeError('Liste de plans manquante')
+  }
+
+  const keyframes = candidate.keyframes.map(sanitizeKeyframe)
+  if (new Set(keyframes.map((frame) => frame.id)).size !== keyframes.length) {
+    throw new TypeError('Identifiants de plans en double')
+  }
+
   const country = getCountryByName(
     typeof candidate.countryName === 'string'
       ? candidate.countryName
@@ -1744,10 +1759,6 @@ function sanitizeProject(input: unknown): Project {
   const outlineColor = isHexColor(candidate.outlineColor)
     ? candidate.outlineColor
     : preset.outlineColor
-  const compiled = compileAnimationPreset(country, preset, outlineColor)
-  const keyframes = Array.isArray(candidate.keyframes)
-    ? candidate.keyframes.map(sanitizeKeyframe).filter(Boolean)
-    : []
 
   return {
     animationPresetId: preset.id,
@@ -1760,7 +1771,7 @@ function sanitizeProject(input: unknown): Project {
         ? candidate.description
         : `Preset ${preset.name} applique a ${country.name}.`,
     easing: candidate.easing === 'linear' ? 'linear' : 'easeInOut',
-    keyframes: keyframes.length > 0 ? sortKeyframes(keyframes) : compiled.keyframes,
+    keyframes: sortKeyframes(keyframes),
     outlineColor,
     showLabels:
       typeof candidate.showLabels === 'boolean'
@@ -1782,7 +1793,25 @@ function sanitizeProject(input: unknown): Project {
 }
 
 function sanitizeKeyframe(input: unknown, index: number): Keyframe {
+  if (input == null || typeof input !== 'object') {
+    throw new TypeError('Plan invalide')
+  }
+
   const candidate = input as Partial<Record<keyof Keyframe, unknown>>
+  for (const field of [candidate.lat, candidate.lng]) {
+    if (
+      (typeof field === 'string' && !field.trim()) ||
+      !Number.isFinite(parseNumber(field, Number.NaN))
+    ) {
+      throw new TypeError('Coordonnées manquantes ou invalides')
+    }
+  }
+  for (const field of [candidate.time, candidate.pause]) {
+    if (field !== undefined && !Number.isSafeInteger(Math.round(parseNumber(field, Number.NaN) * 10))) {
+      throw new TypeError('Durée invalide')
+    }
+  }
+
   const fallbackTitle = `Plan ${index + 1}`
 
   return {

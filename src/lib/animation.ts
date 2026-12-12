@@ -6,8 +6,6 @@ import type {
   Viewport,
 } from '../types'
 
-const MIN_TRAVEL = 0.0001
-
 export function sortKeyframes(keyframes: Keyframe[]): Keyframe[] {
   return [...keyframes].sort((a, b) => a.time - b.time)
 }
@@ -53,32 +51,34 @@ export function getCameraStateAtTime(
   const clampedTime = clamp(time, 0, duration)
   const first = keyframes[0]
 
-  if (clampedTime <= first.time + first.pause) {
+  if (clampedTime < first.time) {
     return toCameraState(first)
   }
 
   for (let index = 0; index < keyframes.length - 1; index += 1) {
     const current = keyframes[index]
     const next = keyframes[index + 1]
-    const holdEnd = current.time + current.pause
 
+    // A reached keyframe takes precedence over an overlapping hold.
+    if (clampedTime >= next.time) {
+      continue
+    }
+
+    const holdEnd = current.time + current.pause
     if (clampedTime <= holdEnd) {
       return toCameraState(current)
     }
 
-    if (clampedTime <= next.time) {
-      const travelDuration = Math.max(next.time - holdEnd, MIN_TRAVEL)
-      const progress = clamp((clampedTime - holdEnd) / travelDuration, 0, 1)
-      const eased = ease(progress, next.transition ?? easing)
+    const progress = (clampedTime - holdEnd) / (next.time - holdEnd)
+    const eased = ease(progress, next.transition ?? easing)
 
-      return {
-        bearing: lerpAngle(current.bearing, next.bearing, eased),
-        lat: lerp(current.lat, next.lat, eased),
-        lng: lerp(current.lng, next.lng, eased),
-        perspective: lerp(current.perspective, next.perspective, eased),
-        tilt: lerp(current.tilt, next.tilt, eased),
-        zoom: lerp(current.zoom, next.zoom, eased),
-      }
+    return {
+      bearing: lerpAngle(current.bearing, next.bearing, eased),
+      lat: lerp(current.lat, next.lat, eased),
+      lng: lerp(current.lng, next.lng, eased),
+      perspective: lerp(current.perspective, next.perspective, eased),
+      tilt: lerp(current.tilt, next.tilt, eased),
+      zoom: lerp(current.zoom, next.zoom, eased),
     }
   }
 
@@ -105,9 +105,9 @@ export function toCameraState(keyframe: Keyframe): CameraState {
 }
 
 export function formatTime(time: number): string {
-  const safe = Math.max(0, time)
-  const minutes = Math.floor(safe / 60)
-  const seconds = safe - minutes * 60
+  const tenths = Number.isFinite(time) ? Math.max(0, Math.round(time * 10)) : 0
+  const minutes = Math.floor(tenths / 600)
+  const seconds = (tenths % 600) / 10
 
   return `${String(minutes).padStart(2, '0')}:${seconds
     .toFixed(1)

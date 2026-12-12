@@ -49,7 +49,7 @@ export function Timeline({
   const dragStateRef = useRef<DragState | null>(null)
   const safeDuration = Math.max(duration, 0.1)
   const progress = (Math.min(previewTime, safeDuration) / safeDuration) * 100
-  const tickCount = Math.max(8, Math.ceil(safeDuration))
+  const tickCount = Math.min(60, Math.max(8, Math.ceil(safeDuration)))
   const ticks = Array.from({ length: tickCount + 1 }, (_, index) => {
     const time = (safeDuration / tickCount) * index
 
