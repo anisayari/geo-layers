@@ -61,6 +61,11 @@ type MenuAction = {
 }
 
 const TOOLBAR_ITEMS = ['V', 'H', 'R', 'P', 'T', 'Z']
+const WORKSPACE_PANELS = [
+  { id: 'map', label: 'Carte' },
+  { id: 'frames', label: 'Plans' },
+  { id: 'project', label: 'Projet' },
+] as const
 const TRANSITION_OPTIONS: {
   label: string
   value: TransitionMode
@@ -90,6 +95,8 @@ const FALLBACK_VIEW: Viewport = INITIAL_KEYFRAMES[0]
 function App() {
   const [project, setProject] = useState<Project>(INITIAL_PROJECT)
   const [viewMode, setViewMode] = useState<ViewMode>('edit')
+  const [activePanel, setActivePanel] =
+    useState<(typeof WORKSPACE_PANELS)[number]['id']>('map')
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(
     INITIAL_KEYFRAMES[0]?.id ?? null,
   )
@@ -441,6 +448,7 @@ function App() {
       return
     }
 
+    setActivePanel('map')
     setPreviewTime(selectedKeyframe.time)
     setIsPlaying(false)
   }
@@ -512,7 +520,7 @@ function App() {
   }
 
   const handleTimelineKeyframePauseChange = (id: string, pause: number) => {
-    const rounded = Math.max(0.1, roundToTenths(pause))
+    const rounded = Math.max(0, roundToTenths(pause))
     const nextFrame =
       project.keyframes.find((keyframe) => keyframe.id === id) ?? null
 
@@ -543,6 +551,7 @@ function App() {
       setPreviewTime(0)
     }
 
+    if (!playbackActive) setActivePanel('map')
     setIsPlaying((previous) => !previous)
   }
 
@@ -606,16 +615,10 @@ function App() {
       return
     }
 
-    const node = document.querySelector(selector)
-
-    if (node instanceof HTMLElement) {
-      node.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest',
-        inline: 'nearest',
-      })
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
       announceStatus(`${label} mis au premier plan.`)
-    }
+    })
   }
 
   const handleExport = () => {
@@ -724,9 +727,12 @@ function App() {
         handleJumpToSelected()
         break
       case 'Window:project':
-        handleFocusRegion('.browser-panel', 'Le panneau projet')
+        handleModeChange('edit')
+        setActivePanel('project')
+        handleFocusRegion('.control-panel', 'Le panneau projet')
         break
       case 'Window:viewer':
+        setActivePanel('map')
         handleFocusRegion('.viewer-shell', 'Le moniteur')
         break
       case 'Window:timeline':
@@ -886,7 +892,7 @@ function App() {
   }
 
   const projectBrowser = (
-    <aside className="panel browser-panel effect-panel">
+    <aside id="panel-frames" className="panel browser-panel effect-panel" aria-label="Plans">
       <div className="panel-titlebar">
         <span>Effect Controls</span>
         <span>{selectedKeyframe != null ? selectedKeyframe.title : shotsLabel}</span>
@@ -1140,7 +1146,7 @@ function App() {
     </aside>
   )
   const viewerPanel = (
-    <section className="viewer-shell">
+    <section id="panel-map" className="viewer-shell" aria-label="Carte" tabIndex={-1}>
       <div className="viewer-tabs">
         <button className="viewer-tab is-active" type="button">
           Composition 3D Landscape
@@ -1216,7 +1222,7 @@ function App() {
     </section>
   )
   const controlPanel = (
-    <aside className="panel control-panel">
+    <aside id="panel-project" className="panel control-panel" aria-label="Projet" tabIndex={-1}>
       <div className="panel-titlebar">
         <span>Edit</span>
         <span>{selectedKeyframe != null ? selectedKeyframe.title : 'Preview'}</span>
@@ -1645,9 +1651,19 @@ function App() {
       <div className="app-menu-bar">
         <div className="menu-items">
           {MENU_ITEMS.map((item) => (
-            <div key={item} className="menu-group">
+            <div
+              key={item}
+              className="menu-group"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && activeMenu === item) {
+                  setActiveMenu(null)
+                  event.currentTarget.querySelector('button')?.focus()
+                }
+              }}
+            >
               <button
                 className={`menu-button${activeMenu === item ? ' is-open' : ''}`}
+                aria-expanded={activeMenu === item}
                 type="button"
                 onClick={() =>
                   setActiveMenu((previous) => (previous === item ? null : item))
@@ -1714,10 +1730,11 @@ function App() {
             <span>Duration</span>
             <strong>{formatTime(duration)}</strong>
           </div>
-          <div className="mode-toggle" role="tablist" aria-label="View mode">
+          <div className="mode-toggle" role="group" aria-label="View mode">
             {(['edit', 'preview'] as const).map((mode) => (
               <button
                 key={mode}
+                aria-pressed={viewMode === mode}
                 className={`mode-toggle-button${
                   viewMode === mode ? ' is-active' : ''
                 }`}
@@ -1731,7 +1748,20 @@ function App() {
         </div>
       </header>
 
-      <main className="workspace workspace-ae">
+      <main className="workspace workspace-ae" data-panel={activePanel}>
+        <nav className="workspace-panels" aria-label="Panneaux de montage">
+          {WORKSPACE_PANELS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              aria-controls={`panel-${id}`}
+              aria-pressed={activePanel === id}
+              onClick={() => setActivePanel(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         {projectBrowser}
         {viewerPanel}
         {controlPanel}
@@ -1893,27 +1923,26 @@ function buildTimelineRows(
   const holdClips = keyframes.map((keyframe, index) => ({
     color: '#b86ab3',
     editableKeyframeId: keyframe.id,
-    endTime: Math.min(visibleDuration, keyframe.time + Math.max(keyframe.pause, 0.1)),
+    // The following shot wins on overlap. Keep the configured pause in the
+    // resize control even when only a shorter portion is visible.
+    endTime: Math.min(
+      keyframes[index + 1]?.time ?? visibleDuration,
+      keyframe.time + Math.max(keyframe.pause, 0.1),
+    ),
     id: `camera-hold-${keyframe.id}`,
     label: `${String(index + 1).padStart(2, '0')} ${keyframe.title}`,
-    resizeKeyframeId: keyframe.id,
+    resize: { keyframeId: keyframe.id, pause: keyframe.pause },
     selectableKeyframeId: keyframe.id,
     startTime: keyframe.time,
   }))
   const moveClips = keyframes.slice(1).map((keyframe, index) => {
     const previous = keyframes[index]
-    const moveStart = Math.min(
-      visibleDuration,
-      previous.time + Math.max(previous.pause, 0.1),
-    )
-    const moveEnd = Math.max(moveStart + 0.1, keyframe.time)
-
     return {
       color: '#5a87dd',
-      endTime: Math.min(visibleDuration, moveEnd),
+      endTime: keyframe.time,
       id: `camera-move-${previous.id}-${keyframe.id}`,
       label: `${previous.title} -> ${keyframe.title}`,
-      startTime: moveStart,
+      startTime: previous.time + previous.pause,
     }
   })
   const rows: TimelineRow[] = [

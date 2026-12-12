@@ -3,8 +3,10 @@ import assert from 'node:assert/strict'
 import {
   formatTime,
   getCameraStateAtTime,
+  getClipSpan,
   getProjectDuration,
   sortKeyframes,
+  timelinePosition,
 } from '../src/lib/animation.ts'
 
 const frame = {
@@ -53,4 +55,22 @@ test('Le chronomètre arrondit avant la retenue des minutes', () => {
   assert.equal(formatTime(59.94), '00:59.9')
   assert.equal(formatTime(59.96), '01:00.0')
   assert.equal(formatTime(3600.1), '60:00.1')
+})
+
+test('Une piste ne déborde pas quand la composition est raccourcie ou vidée', () => {
+  assert.deepEqual(getClipSpan(1, 50, 4), { left: 25, width: 75 })
+  assert.deepEqual(getClipSpan(-1, 2, 4), { left: 0, width: 50 })
+  assert.equal(getClipSpan(0, 4, 0), null)
+  assert.equal(getClipSpan(4, 50, 4), null)
+  assert.equal(getClipSpan(3, 2, 4), null)
+})
+
+test('Un déplacement conserve la durée initiale et reste borné à la piste', () => {
+  const rect = { left: 50, width: 440 }
+  const position = (x) => timelinePosition(x, rect, 4.4)
+  assert.equal(position(10), 0)
+  assert.equal(position(700), 4.4)
+  assert.equal(position(440).toFixed(1), '3.9')
+  assert.equal(timelinePosition(200, { left: 0, width: 0 }, 3), 0)
+  assert.equal(timelinePosition(200, rect, 0), 0)
 })

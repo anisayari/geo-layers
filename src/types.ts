@@ -175,7 +175,7 @@ export type TimelineClip = {
   endTime: number
   id: string
   label: string
-  resizeKeyframeId?: string
+  resize?: { keyframeId: string; pause: number }
   selectableKeyframeId?: string
   startTime: number
 }

@@ -20,6 +20,28 @@ export function getProjectDuration(keyframes: Keyframe[]): number {
   return Math.max(last.time + last.pause, 0)
 }
 
+// A preset can outlive an edited project. Its clips must stay within the
+// playable interval, including when there are no shots left.
+export function getClipSpan(start: number, end: number, duration: number) {
+  const from = Math.max(0, start)
+  const to = Math.min(end, duration)
+  if (to <= from) return null
+
+  return {
+    left: (from / duration) * 100,
+    width: ((to - from) / duration) * 100,
+  }
+}
+
+export function timelinePosition(
+  clientX: number,
+  rect: { left: number; width: number },
+  duration: number,
+) {
+  if (rect.width <= 0 || duration <= 0) return 0
+  return clamp((clientX - rect.left) / rect.width, 0, 1) * duration
+}
+
 export function getViewAtTime(
   keyframes: Keyframe[],
   time: number,
