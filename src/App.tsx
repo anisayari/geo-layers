@@ -25,6 +25,7 @@ import {
 import { BASEMAPS, getBasemapById } from './lib/basemaps'
 import { COUNTRIES, getCountryByName } from './lib/countries'
 import { createDefaultProject } from './lib/defaultProject'
+import { isTimelineValue, loadLocalProject } from './lib/projectStorage'
 import type {
   AnimationTrack,
   BasemapId,
@@ -70,7 +71,12 @@ const TRANSITION_OPTIONS: {
   { label: 'Ease In', value: 'easeIn' },
 ]
 const STORAGE_KEY = 'geo-layers-editor-v3'
-const INITIAL_PROJECT = loadProject()
+const initial = loadLocalProject(
+  () => typeof window === 'undefined' ? null : window.localStorage.getItem(STORAGE_KEY),
+  sanitizeProject,
+  createDefaultProject,
+)
+const INITIAL_PROJECT = initial.project
 const INITIAL_COUNTRY = getCountryByName(INITIAL_PROJECT.countryName)
 const INITIAL_KEYFRAMES = sortKeyframes(INITIAL_PROJECT.keyframes)
 const FALLBACK_VIEW: Viewport = INITIAL_KEYFRAMES[0]
@@ -92,6 +98,8 @@ function App() {
   const [isPlaying, setIsPlaying] = useState(false)
   const [activeMenu, setActiveMenu] = useState<MenuItem | null>(null)
   const [saveFailed, setSaveFailed] = useState(false)
+  const [autosave, setAutosave] = useState(initial.autosave)
+  const recovery = autosave ? null : initial.original
   const [menuStatus, setMenuStatus] = useState<string | null>(null)
   const [importMessage, setImportMessage] = useState<string | null>(null)
   const importRef = useRef<HTMLInputElement | null>(null)
@@ -229,6 +237,8 @@ function App() {
   }, [activeMenu])
 
   useEffect(() => {
+    if (!autosave) return
+
     const save = () => {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project))
@@ -245,7 +255,7 @@ function App() {
       window.clearTimeout(timer)
       window.removeEventListener('pagehide', save)
     }
-  }, [project])
+  }, [autosave, project])
 
   useEffect(() => {
     if (!playbackActive) {
@@ -308,6 +318,11 @@ function App() {
   }
 
   const updateKeyframeById = (id: string, updates: Partial<Keyframe>) => {
+    if ((updates.time !== undefined && !isTimelineValue(updates.time)) ||
+        (updates.pause !== undefined && !isTimelineValue(updates.pause))) {
+      setMenuStatus('Durée hors limites. La valeur précédente est conservée.')
+      return
+    }
     setIsPlaying(false)
     setProject((previous) => ({
       ...previous,
@@ -369,6 +384,10 @@ function App() {
       zoom: currentView.zoom,
     }
 
+    if (!isTimelineValue(newKeyframe.time)) {
+      setMenuStatus('Durée hors limites. Réduisez la durée avant d’ajouter un plan.')
+      return
+    }
     setProject((previous) => ({
       ...previous,
       keyframes: [...previous.keyframes, newKeyframe],
@@ -390,6 +409,10 @@ function App() {
       time: roundToTenths(selectedKeyframe.time + 2.4),
     }
 
+    if (!isTimelineValue(duplicate.time)) {
+      setMenuStatus('Durée hors limites. Réduisez la durée avant de dupliquer ce plan.')
+      return
+    }
     setProject((previous) => ({
       ...previous,
       keyframes: [...previous.keyframes, duplicate],
@@ -596,16 +619,7 @@ function App() {
   }
 
   const handleExport = () => {
-    const blob = new Blob([JSON.stringify(project, null, 2)], {
-      type: 'application/json',
-    })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-
-    link.href = url
-    link.download = `${toSlug(project.title || 'geo-layers')}.json`
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadJson(JSON.stringify(project, null, 2), toSlug(project.title || 'geo-layers'))
     announceStatus('Projet exporte en JSON.')
   }
 
@@ -1438,6 +1452,28 @@ function App() {
           >
             Export JSON
           </button>
+          {recovery !== null && (
+            <>
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={() => downloadJson(recovery, 'geo-layers-original')}
+              >
+                Récupérer l’original
+              </button>
+              <button
+                className="button button-danger"
+                type="button"
+                onClick={() => {
+                  if (window.confirm('Remplacer la sauvegarde locale illisible par le projet affiché ?')) {
+                    setAutosave(true)
+                  }
+                }}
+              >
+                Remplacer la sauvegarde
+              </button>
+            </>
+          )}
           <button
             className="button button-secondary"
             type="button"
@@ -1468,6 +1504,12 @@ function App() {
           accept="application/json"
           onChange={handleImport}
         />
+        {recovery !== null && (
+          <p className="helper-text" role="alert">
+            Le projet local est illisible. La sauvegarde automatique est suspendue.
+            Récupérez l’original avant de le remplacer.
+          </p>
+        )}
         {importMessage != null ? (
           <p className="helper-text">{importMessage}</p>
         ) : (
@@ -1635,9 +1677,11 @@ function App() {
           ))}
         </div>
         <span className="menu-status" role="status">
-          {saveFailed
-            ? 'Sauvegarde locale indisponible. Exportez votre projet en JSON.'
-            : menuStatus ?? project.title}
+          {recovery !== null
+            ? 'Sauvegarde suspendue. Récupérez l’original dans le panneau Export JSON.'
+            : saveFailed || !autosave
+              ? 'Sauvegarde locale indisponible. Exportez votre projet en JSON.'
+              : menuStatus ?? project.title}
         </span>
       </div>
 
@@ -1711,22 +1755,13 @@ function App() {
 
 export default App
 
-function loadProject(): Project {
-  if (typeof window === 'undefined') {
-    return createDefaultProject()
-  }
-
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY)
-
-    if (stored == null) {
-      return createDefaultProject()
-    }
-
-    return sanitizeProject(JSON.parse(stored))
-  } catch {
-    return createDefaultProject()
-  }
+function downloadJson(text: string, name: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${name}.json`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function sanitizeProject(input: unknown): Project {
@@ -1807,7 +1842,7 @@ function sanitizeKeyframe(input: unknown, index: number): Keyframe {
     }
   }
   for (const field of [candidate.time, candidate.pause]) {
-    if (field !== undefined && !Number.isSafeInteger(Math.round(parseNumber(field, Number.NaN) * 10))) {
+    if (field !== undefined && !isTimelineValue(parseNumber(field, Number.NaN))) {
       throw new TypeError('Durée invalide')
     }
   }

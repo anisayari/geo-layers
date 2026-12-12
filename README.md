@@ -22,6 +22,8 @@ Ouvrez l’adresse locale affichée par Vite. Les contours des pays sont embarqu
 
 Un import contient une liste `keyframes`, éventuellement vide. Chaque plan a des coordonnées `lat` et `lng` numériques. Les identifiants doivent être uniques. Un fichier invalide laisse le projet courant intact.
 
+Si un ancien projet local ne passe plus ces contrôles, la sauvegarde automatique est suspendue. Utilisez **Récupérer l’original** à côté d’**Export JSON** pour garder une copie du brouillon. Vous pouvez corriger le fichier puis le réimporter. **Remplacer la sauvegarde** demande confirmation avant de reprendre l’enregistrement du projet affiché.
+
 ## Vérification
 
 ```sh
